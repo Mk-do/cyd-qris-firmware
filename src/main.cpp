@@ -35,6 +35,8 @@ constexpr int LED_BLUE = 17;
 constexpr bool LED_ACTIVE_LOW = true;
 constexpr int SPEAKER_PIN = 26;
 constexpr uint32_t AUDIO_SAMPLE_RATE = 8000;
+constexpr uint8_t AUDIO_DMA_BUFFER_COUNT = 8;
+constexpr uint16_t AUDIO_DMA_BUFFER_LENGTH = 128;
 constexpr uint32_t MAX_MEDIA_PLAYBACK_MS = 10000;
 constexpr uint16_t MAX_GIF_WIDTH = 320;
 constexpr uint16_t MAX_GIF_HEIGHT = 84;
@@ -454,8 +456,8 @@ void playPaymentAudioTask(void* argument) {
   config.channel_format = I2S_CHANNEL_FMT_ONLY_LEFT;
   config.communication_format = I2S_COMM_FORMAT_STAND_I2S;
   config.intr_alloc_flags = 0;
-  config.dma_buf_count = 8;
-  config.dma_buf_len = 128;
+  config.dma_buf_count = AUDIO_DMA_BUFFER_COUNT;
+  config.dma_buf_len = AUDIO_DMA_BUFFER_LENGTH;
   config.use_apll = false;
   config.tx_desc_auto_clear = true;
   config.fixed_mclk = 0;
@@ -498,7 +500,9 @@ void playPaymentAudioTask(void* argument) {
     position += written / sizeof(output[0]);
   }
 
-  i2s_wait_tx_done(I2S_NUM_0, pdMS_TO_TICKS(1000));
+  vTaskDelay(pdMS_TO_TICKS(AUDIO_DMA_BUFFER_COUNT *
+                           AUDIO_DMA_BUFFER_LENGTH * 1000UL /
+                           AUDIO_SAMPLE_RATE));
   i2s_zero_dma_buffer(I2S_NUM_0);
   i2s_driver_uninstall(I2S_NUM_0);
   dacWrite(SPEAKER_PIN, 128);

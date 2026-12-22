@@ -65,20 +65,28 @@ MediaManager::MediaManager(Preferences& preferences, WebServer& server,
 
 void MediaManager::begin(bool filesystemReady) {
   filesystemReady_ = filesystemReady;
+  const char* temporaryPath = "/media-upload.tmp";
+  if (filesystemReady_ && LittleFS.exists(temporaryPath) &&
+      !LittleFS.remove(temporaryPath)) {
+    Serial.println("Unable to remove an interrupted media upload.");
+  }
 }
 
 void MediaManager::loadSettings() {
   activeGifSlot_ = preferences_.getChar("gifSlot", -1);
   activeWavSlot_ = preferences_.getChar("wavSlot", -1);
-  if (!filesystemReady_ || activeGifSlot_ < -1 ||
-      activeGifSlot_ >= SLOT_COUNT ||
+  if (!filesystemReady_) {
+    activeGifSlot_ = -1;
+    activeWavSlot_ = -1;
+    return;
+  }
+  if (activeGifSlot_ < -1 || activeGifSlot_ >= SLOT_COUNT ||
       (activeGifSlot_ >= 0 &&
        !LittleFS.exists(slotPath(MediaUploadKind::Gif, activeGifSlot_).c_str()))) {
     activeGifSlot_ = -1;
     preferences_.putChar("gifSlot", -1);
   }
-  if (!filesystemReady_ || activeWavSlot_ < -1 ||
-      activeWavSlot_ >= SLOT_COUNT ||
+  if (activeWavSlot_ < -1 || activeWavSlot_ >= SLOT_COUNT ||
       (activeWavSlot_ >= 0 &&
        !LittleFS.exists(slotPath(MediaUploadKind::Wav, activeWavSlot_).c_str()))) {
     activeWavSlot_ = -1;
