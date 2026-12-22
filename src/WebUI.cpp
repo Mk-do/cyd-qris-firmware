@@ -1,8 +1,10 @@
-#pragma once
-
 #include <Arduino.h>
+#include <WebServer.h>
 
-static const char CONFIG_PAGE[] PROGMEM = R"HTML(
+#include "MediaManager.h"
+#include "WebUI.h"
+
+extern const char CONFIG_PAGE[] PROGMEM = R"HTML(
 <!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#08111f"><title>CYD QRIS · Setup</title>
@@ -122,6 +124,28 @@ Aktifkan laporan harian</label>
 <option value="1">Maskot koin melompat</option>
 <option value="2">Konfeti bergerak</option>
 <option value="0">Tanpa animasi</option></select></section>
+<section class="card"><div class="section-title"><div class="number">08</div><div>
+<h2>Media pembayaran</h2><p class="sub">Unggah GIF dan suara pendek yang diputar bersama</p></div></div>
+<label for="paymentGif">Tambah animasi GIF (maks. 320×84, 320 KB; hingga 4 file)</label>
+<input id="paymentGif" type="file" accept=".gif,image/gif">
+<button type="button" class="scan test" id="uploadGif">Unggah GIF</button>
+<label for="gifSelection">Pilih animasi untuk pembayaran</label>
+<select id="gifSelection"><option value="-1">Pakai animasi bawaan</option></select>
+<button type="button" class="scan test" id="useGif">Aktifkan animasi terpilih</button>
+<img id="gifPreview" alt="Pratinjau animasi pembayaran"
+style="display:none;max-width:100%;max-height:160px;margin-top:12px;border-radius:10px;background:#0b1523">
+<button type="button" class="scan test" id="deleteGif">Hapus animasi terpilih</button>
+<label for="paymentWav">Tambah suara WAV PCM mono 8-bit/8 kHz (maks. 80 KB; hingga 4 file)</label>
+<input id="paymentWav" type="file" accept=".wav,audio/wav">
+<button type="button" class="scan test" id="uploadWav">Unggah suara</button>
+<label for="wavSelection">Pilih suara pendek yang diputar bersama animasi</label>
+<select id="wavSelection"><option value="-1">Tanpa suara kustom</option></select>
+<button type="button" class="scan test" id="useWav">Aktifkan suara terpilih</button>
+<audio id="wavPreview" controls style="display:none;width:100%;margin-top:12px"></audio>
+<button type="button" class="scan test" id="deleteWav">Hapus suara terpilih</button>
+<p id="mediaStatus" class="hint">Memeriksa media...</p>
+<p class="hint">Animasi dan suara dipilih secara terpisah agar tidak tertukar. Keduanya diputar bersamaan; sesudahnya CYD mengucapkan “Pembayaran diterima” lalu menyebut nominal.</p>
+</section>
 <button type="submit" class="submit" id="submit">Simpan pengaturan <span>→</span></button>
 </form>
 <p class="foot">Pengaturan dikirim melalui jaringan setup pribadi CYD. Setelah disimpan, perangkat akan restart.</p>
@@ -186,5 +210,117 @@ document.querySelector('form').addEventListener('submit',()=>{
  button.textContent='Menyimpan dan menyambungkan...';
 });
 loadStatus();scanWifi();
+const mediaStatus=document.getElementById('mediaStatus');
+function fillMediaOptions(select,items,active,defaultLabel){
+ select.replaceChildren(new Option(defaultLabel,'-1'));
+ for(const item of items){
+  const label=item.name+' · '+Math.ceil(item.size/1024)+' KB'+
+   (item.slot===active?' · aktif':'');
+  select.add(new Option(label,String(item.slot)));
+ }
+ select.value=String(active);
+}
+async function loadMedia(){
+ try{
+  const media=await (await fetch('/media/status')).json();
+  const mib=bytes=>(bytes/1048576).toFixed(2)+' MB';
+  mediaStatus.textContent='Memori media: '+mib(media.usedBytes)+' terpakai · '+
+   mib(media.freeBytes)+' tersisa dari '+mib(media.totalBytes);
+  fillMediaOptions(document.getElementById('gifSelection'),media.gifs,
+   media.activeGif,'Animasi bawaan');
+  fillMediaOptions(document.getElementById('wavSelection'),media.wavs,
+   media.activeWav,'Tanpa suara kustom');
+  updateMediaPreview();
+ }catch(e){mediaStatus.textContent='Status file media tidak dapat dibaca';mediaStatus.classList.add('error')}
+}
+function updateMediaPreview(){
+ const gifSlot=document.getElementById('gifSelection').value;
+ const gifPreview=document.getElementById('gifPreview');
+ gifPreview.style.display=gifSlot==='-1'?'none':'block';
+ if(gifSlot!=='-1')gifPreview.src='/media/gif?slot='+gifSlot+'&v='+Date.now();
+ const wavSlot=document.getElementById('wavSelection').value;
+ const wavPreview=document.getElementById('wavPreview');
+ wavPreview.style.display=wavSlot==='-1'?'none':'block';
+ if(wavSlot!=='-1')wavPreview.src='/media/wav?slot='+wavSlot+'&v='+Date.now();
+}
+async function uploadMedia(kind){
+ const gif=kind==='gif';
+ const input=document.getElementById(gif?'paymentGif':'paymentWav');
+ if(!input.files.length){mediaStatus.textContent='Pilih file terlebih dahulu';mediaStatus.classList.add('error');return}
+ mediaStatus.textContent='Mengunggah file...';mediaStatus.classList.remove('error');
+ const data=new FormData();data.append('file',input.files[0]);
+ try{
+  const response=await fetch(gif?'/media/gif':'/media/wav',{method:'POST',body:data});
+  mediaStatus.textContent=await response.text();
+  mediaStatus.classList.toggle('error',!response.ok);
+  if(response.ok){input.value='';await loadMedia()}
+ }catch(e){mediaStatus.textContent='Unggahan gagal';mediaStatus.classList.add('error')}
+}
+async function selectMedia(kind){
+ const gif=kind==='gif';
+ const slot=document.getElementById(gif?'gifSelection':'wavSelection').value;
+ try{
+  const response=await fetch('/media/select',{method:'POST',
+   body:new URLSearchParams({type:kind,slot})});
+  mediaStatus.textContent=await response.text();
+  mediaStatus.classList.toggle('error',!response.ok);
+  if(response.ok)await loadMedia();
+ }catch(e){mediaStatus.textContent='Gagal memilih media';mediaStatus.classList.add('error')}
+}
+async function deleteMedia(kind){
+ const gif=kind==='gif';
+ const slot=document.getElementById(gif?'gifSelection':'wavSelection').value;
+ if(slot==='-1'){mediaStatus.textContent='Pilih file kustom yang akan dihapus';mediaStatus.classList.add('error');return}
+ if(!confirm('Hapus file kustom yang dipilih?'))return;
+ try{
+  const response=await fetch('/media/delete',{method:'POST',body:new URLSearchParams({type:kind,slot})});
+  mediaStatus.textContent=await response.text();
+  mediaStatus.classList.toggle('error',!response.ok);
+  if(response.ok)await loadMedia();
+ }catch(e){mediaStatus.textContent='Gagal menghapus media';mediaStatus.classList.add('error')}
+}
+document.getElementById('uploadGif').addEventListener('click',()=>uploadMedia('gif'));
+document.getElementById('uploadWav').addEventListener('click',()=>uploadMedia('wav'));
+document.getElementById('deleteGif').addEventListener('click',()=>deleteMedia('gif'));
+document.getElementById('deleteWav').addEventListener('click',()=>deleteMedia('wav'));
+document.getElementById('useGif').addEventListener('click',()=>selectMedia('gif'));
+document.getElementById('useWav').addEventListener('click',()=>selectMedia('wav'));
+document.getElementById('gifSelection').addEventListener('change',updateMediaPreview);
+document.getElementById('wavSelection').addEventListener('change',updateMediaPreview);
+loadMedia();
 </script></body></html>
 )HTML";
+
+String jsonEscape(const String& input) {
+  String escaped;
+  escaped.reserve(input.length() + 8);
+  for (size_t i = 0; i < input.length(); ++i) {
+    const char c = input[i];
+    if (c == '"' || c == '\\') {
+      escaped += '\\';
+      escaped += c;
+    } else if (c >= 0x20) {
+      escaped += c;
+    }
+  }
+  return escaped;
+}
+
+void registerWebUiRoutes(WebServer& server, MediaManager& media,
+                         const WebUiHandlers& handlers) {
+  server.on("/", HTTP_GET, [&server, handlers]() {
+    handlers.activity();
+    server.send_P(200, "text/html; charset=utf-8", CONFIG_PAGE);
+  });
+  server.on("/config", HTTP_GET, handlers.config);
+  server.on("/scan", HTTP_GET, handlers.wifiScan);
+  server.on("/save", HTTP_POST, handlers.save);
+  server.on("/test-telegram", HTTP_POST, handlers.telegramTest);
+  server.on("/test-voice", HTTP_POST, handlers.voiceTest);
+  media.registerRoutes();
+  server.onNotFound([handlers, &server]() {
+    handlers.activity();
+    server.sendHeader("Location", "http://192.168.4.1/", true);
+    server.send(302, "text/plain", "");
+  });
+}

@@ -3,18 +3,23 @@
 #include <WiFiClientSecure.h>
 #include <WebServer.h>
 #include <DNSServer.h>
+#include <LittleFS.h>
+#include <AnimatedGIF.h>
 #include <UniversalTelegramBot.h>
 #include <TFT_eSPI.h>
 #include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
 #include <qrcode.h>
+#include <driver/i2s.h>
 #include <math.h>
 #include <limits>
+#include <new>
 #include <time.h>
 
+#include "MediaManager.h"
 #include "TelegramRootCA.h"
 #include "VoiceClips.h"
-#include "ConfigPage.h"
+#include "WebUI.h"
 
 namespace {
 
@@ -29,6 +34,10 @@ constexpr int LED_GREEN = 16;
 constexpr int LED_BLUE = 17;
 constexpr bool LED_ACTIVE_LOW = true;
 constexpr int SPEAKER_PIN = 26;
+constexpr uint32_t AUDIO_SAMPLE_RATE = 8000;
+constexpr uint32_t MAX_MEDIA_PLAYBACK_MS = 10000;
+constexpr uint16_t MAX_GIF_WIDTH = 320;
+constexpr uint16_t MAX_GIF_HEIGHT = 84;
 
 constexpr int TOUCH_MIN_X = 200;
 constexpr int TOUCH_MAX_X = 3800;
@@ -63,6 +72,7 @@ UniversalTelegramBot bot("", telegramClient);
 Preferences preferences;
 WebServer webServer(80);
 DNSServer dnsServer;
+AnimatedGIF paymentGif;
 
 struct Transaction {
   uint64_t amount = 0;
@@ -71,7 +81,6 @@ struct Transaction {
 };
 
 enum class Screen : uint8_t { Standby, Payment, History, Setup };
-
 Transaction history[5];
 String wifiSsid;
 String wifiPassword;
@@ -108,6 +117,9 @@ bool portalActive = false;
 bool speechMuted = false;
 bool speechTestOverride = false;
 bool dailyReportEnabled = true;
+bool littleFsReady = false;
+volatile bool paymentAudioPlaying = false;
+MediaManager mediaManager(preferences, webServer, lastPortalActivityAt);
 
 void drawPaymentAnimation();
 
@@ -147,21 +159,6 @@ String formatRupiah(uint64_t amount) {
     grouped += digits[i];
   }
   return "Rp " + grouped;
-}
-
-String jsonEscape(const String& input) {
-  String escaped;
-  escaped.reserve(input.length() + 8);
-  for (size_t i = 0; i < input.length(); ++i) {
-    const char c = input[i];
-    if (c == '"' || c == '\\') {
-      escaped += '\\';
-      escaped += c;
-    } else if (c >= 0x20) {
-      escaped += c;
-    }
-  }
-  return escaped;
 }
 
 void drawHeader(const char* title) {
@@ -321,28 +318,33 @@ void drawPayment() {
   screen = Screen::Payment;
   setPaymentLed();
   tft.fillScreen(UI_BACKGROUND);
-  tft.fillRoundRect(8, 43, 304, 189, 18, TFT_DARKGREEN);
-  tft.drawRoundRect(8, 43, 304, 189, 18, TFT_GREEN);
   drawHeader("PEMBAYARAN MASUK");
+  tft.fillRoundRect(8, 40, 304, 87, 16, TFT_DARKGREEN);
+  tft.drawRoundRect(8, 40, 304, 87, 16, TFT_GREEN);
+  tft.fillRoundRect(8, 132, 304, 100, 16, UI_PANEL);
+  tft.drawRoundRect(8, 132, 304, 100, 16, UI_BORDER);
   tft.setTextColor(TFT_WHITE, TFT_DARKGREEN);
-  tft.setTextSize(5);
-  tft.setCursor(77, 62);
+  tft.setTextSize(3);
+  tft.setCursor(119, 48);
   tft.print("LUNAS");
-  tft.drawFastHLine(35, 125, 250, 0x4FE0);
-  tft.setTextColor(TFT_YELLOW, TFT_DARKGREEN);
+  tft.drawFastHLine(35, 127, 250, 0x4FE0);
+  tft.setTextColor(TFT_YELLOW, UI_PANEL);
   String amount = formatRupiah(currentPayment);
   const uint8_t amountSize = amount.length() <= 14 ? 3 : 2;
   const int16_t textWidth = amount.length() * 6 * amountSize;
   tft.setTextSize(amountSize);
-  tft.setCursor((320 - textWidth) / 2, 146);
+  tft.setCursor((320 - textWidth) / 2, 165);
   tft.print(amount);
-  tft.setTextColor(TFT_WHITE, TFT_DARKGREEN);
-  tft.setTextSize(2);
-  tft.setCursor(92, 197);
+  tft.setTextColor(TFT_WHITE, UI_PANEL);
+  tft.setTextSize(1);
+  tft.setCursor(135, 208);
   tft.print("Terima kasih!");
   animationFrame = 0;
   lastAnimationFrameAt = 0;
-  drawPaymentAnimation();
+  if (!littleFsReady || mediaManager.activeGifSlot() < 0 ||
+      !LittleFS.exists(mediaManager.gifPath(mediaManager.activeGifSlot()).c_str())) {
+    drawPaymentAnimation();
+  }
 }
 
 void drawPaymentAnimation() {
@@ -376,6 +378,234 @@ void drawPaymentAnimation() {
     }
   }
   ++animationFrame;
+}
+
+uint16_t paymentGifLine[MAX_GIF_WIDTH];
+
+void* openPaymentGif(const char*, int32_t* fileSize) {
+  const String path = mediaManager.gifPath(mediaManager.activeGifSlot());
+  File* file =
+      new (std::nothrow) File(LittleFS.open(path.c_str(), "r"));
+  if (file == nullptr || !*file) {
+    delete file;
+    return nullptr;
+  }
+  *fileSize = static_cast<int32_t>(file->size());
+  return file;
+}
+
+void closePaymentGif(void* handle) {
+  File* file = static_cast<File*>(handle);
+  if (file != nullptr) {
+    file->close();
+    delete file;
+  }
+}
+
+int32_t readPaymentGif(GIFFILE* gifFile, uint8_t* buffer, int32_t length) {
+  File* file = static_cast<File*>(gifFile->fHandle);
+  if (file == nullptr || length <= 0) return 0;
+  const int32_t bytesRead = static_cast<int32_t>(file->read(buffer, length));
+  gifFile->iPos += bytesRead;
+  return bytesRead;
+}
+
+int32_t seekPaymentGif(GIFFILE* gifFile, int32_t position) {
+  File* file = static_cast<File*>(gifFile->fHandle);
+  if (file == nullptr || position < 0 || !file->seek(position)) return -1;
+  gifFile->iPos = position;
+  return position;
+}
+
+void drawPaymentGifLine(GIFDRAW* draw) {
+  const int canvasX = (320 - draw->iCanvasWidth) / 2;
+  const int screenY = 40 + draw->iY + draw->y;
+  if (screenY < 40 || screenY >= 124) return;
+
+  const int firstX = max(0, canvasX + draw->iX);
+  const int lastX = min(320, canvasX + draw->iX + draw->iWidth);
+  if (lastX <= firstX) return;
+
+  const int sourceOffset = firstX - canvasX - draw->iX;
+  const int count = lastX - firstX;
+  for (int i = 0; i < count; ++i) {
+    const uint8_t colorIndex = draw->pPixels[sourceOffset + i];
+    paymentGifLine[i] =
+        draw->ucHasTransparency && colorIndex == draw->ucTransparent
+            ? TFT_DARKGREEN
+            : draw->pPalette[colorIndex];
+  }
+  tft.pushImage(firstX, screenY, count, 1, paymentGifLine);
+}
+
+struct PaymentAudioBuffer {
+  uint8_t* samples;
+  size_t length;
+  uint8_t volume;
+};
+
+void playPaymentAudioTask(void* argument) {
+  PaymentAudioBuffer* audio = static_cast<PaymentAudioBuffer*>(argument);
+  i2s_config_t config{};
+  config.mode = static_cast<i2s_mode_t>(I2S_MODE_MASTER | I2S_MODE_TX |
+                                        I2S_MODE_DAC_BUILT_IN);
+  config.sample_rate = AUDIO_SAMPLE_RATE;
+  config.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
+  config.channel_format = I2S_CHANNEL_FMT_ONLY_LEFT;
+  config.communication_format = I2S_COMM_FORMAT_STAND_I2S;
+  config.intr_alloc_flags = 0;
+  config.dma_buf_count = 8;
+  config.dma_buf_len = 128;
+  config.use_apll = false;
+  config.tx_desc_auto_clear = true;
+  config.fixed_mclk = 0;
+
+  if (i2s_driver_install(I2S_NUM_0, &config, 0, nullptr) != ESP_OK) {
+    Serial.println("Unable to start I2S DAC for uploaded notification audio");
+    free(audio->samples);
+    delete audio;
+    paymentAudioPlaying = false;
+    vTaskDelete(nullptr);
+    return;
+  }
+  if (i2s_set_pin(I2S_NUM_0, nullptr) != ESP_OK ||
+      i2s_set_dac_mode(I2S_DAC_CHANNEL_LEFT_EN) != ESP_OK) {
+    Serial.println("Unable to configure the GPIO 26 audio output");
+    i2s_driver_uninstall(I2S_NUM_0);
+    free(audio->samples);
+    delete audio;
+    paymentAudioPlaying = false;
+    vTaskDelete(nullptr);
+    return;
+  }
+
+  int16_t output[128];
+  size_t position = 0;
+  while (position < audio->length) {
+    const size_t count = min(sizeof(output) / sizeof(output[0]),
+                             audio->length - position);
+    for (size_t i = 0; i < count; ++i) {
+      const int16_t centered = static_cast<int16_t>(audio->samples[position + i]) -
+                               128;
+      output[i] = static_cast<int16_t>(
+          centered * 256L * audio->volume / 100);
+    }
+    size_t written = 0;
+    if (i2s_write(I2S_NUM_0, output, count * sizeof(output[0]), &written,
+                  portMAX_DELAY) != ESP_OK) {
+      break;
+    }
+    position += written / sizeof(output[0]);
+  }
+
+  i2s_wait_tx_done(I2S_NUM_0, pdMS_TO_TICKS(1000));
+  i2s_zero_dma_buffer(I2S_NUM_0);
+  i2s_driver_uninstall(I2S_NUM_0);
+  dacWrite(SPEAKER_PIN, 128);
+  free(audio->samples);
+  delete audio;
+  paymentAudioPlaying = false;
+  vTaskDelete(nullptr);
+}
+
+PaymentAudioBuffer* loadPaymentAudio() {
+  const String path = mediaManager.wavPath(mediaManager.activeWavSlot());
+  if (!littleFsReady || speechMuted || path.isEmpty() ||
+      !LittleFS.exists(path.c_str())) {
+    return nullptr;
+  }
+
+  File file = LittleFS.open(path, "r");
+  if (!file || file.size() <= 44 ||
+      file.size() > MediaManager::MAX_WAV_FILE_BYTES) {
+    return nullptr;
+  }
+  const size_t sampleCount = file.size() - 44;
+  uint8_t* samples = static_cast<uint8_t*>(malloc(sampleCount));
+  PaymentAudioBuffer* audio = new (std::nothrow) PaymentAudioBuffer{
+      samples, sampleCount, speechVolume};
+  if (samples == nullptr || audio == nullptr ||
+      !file.seek(44) || file.read(samples, sampleCount) != sampleCount) {
+    free(samples);
+    delete audio;
+    return nullptr;
+  }
+  return audio;
+}
+
+bool startPaymentAudio(PaymentAudioBuffer* audio) {
+  if (audio == nullptr) return false;
+  paymentAudioPlaying = true;
+  if (xTaskCreatePinnedToCore(playPaymentAudioTask, "payment-audio", 4096,
+                              audio, 3, nullptr, 0) != pdPASS) {
+    paymentAudioPlaying = false;
+    free(audio->samples);
+    delete audio;
+    return false;
+  }
+  return true;
+}
+
+bool openPaymentGif() {
+  const String path = mediaManager.gifPath(mediaManager.activeGifSlot());
+  if (!littleFsReady || path.isEmpty() ||
+      !LittleFS.exists(path.c_str())) return false;
+  if (!paymentGif.open(path.c_str(), openPaymentGif, closePaymentGif,
+                       readPaymentGif, seekPaymentGif, drawPaymentGifLine)) {
+    return false;
+  }
+  if (paymentGif.getCanvasWidth() > MAX_GIF_WIDTH ||
+      paymentGif.getCanvasHeight() > MAX_GIF_HEIGHT) {
+    paymentGif.close();
+    return false;
+  }
+  return true;
+}
+
+void playPaymentMedia() {
+  PaymentAudioBuffer* audio = loadPaymentAudio();
+  const uint32_t audioDuration =
+      audio == nullptr ? 0 : audio->length * 1000UL / AUDIO_SAMPLE_RATE;
+  bool gifOpen = openPaymentGif();
+  GIFINFO gifInfo{};
+  if (gifOpen) paymentGif.getInfo(&gifInfo);
+  const uint32_t gifDuration =
+      gifOpen && gifInfo.iDuration > 0
+          ? min(static_cast<uint32_t>(gifInfo.iDuration),
+                MAX_MEDIA_PLAYBACK_MS)
+          : gifOpen ? 3000UL
+          : 0;
+  const uint32_t targetDuration =
+      min(max(audioDuration, gifDuration), MAX_MEDIA_PLAYBACK_MS);
+  const bool audioStarted = startPaymentAudio(audio);
+  if (targetDuration == 0 && !audioStarted) {
+    if (gifOpen) paymentGif.close();
+    return;
+  }
+
+  const uint32_t startedAt = millis();
+  uint32_t lastBuiltInFrameAt = 0;
+  uint32_t nextGifFrameAt = 0;
+  while (screen == Screen::Payment &&
+         (millis() - startedAt < targetDuration || paymentAudioPlaying)) {
+    const uint32_t now = millis();
+    if (gifOpen && static_cast<int32_t>(now - nextGifFrameAt) >= 0) {
+      int frameDelay = 100;
+      if (!paymentGif.playFrame(false, &frameDelay)) {
+        paymentGif.close();
+        gifOpen = openPaymentGif();
+        if (!gifOpen) continue;
+        frameDelay = 100;
+      }
+      nextGifFrameAt = now + static_cast<uint32_t>(max(frameDelay, 20));
+    } else if (!gifOpen && now - lastBuiltInFrameAt >= 140) {
+      lastBuiltInFrameAt = now;
+      drawPaymentAnimation();
+    }
+    yield();
+    delay(1);
+  }
+  if (gifOpen) paymentGif.close();
 }
 
 void drawHistory() {
@@ -529,6 +759,7 @@ void loadSettingsAndHistory() {
   if (displayBrightness > 100) displayBrightness = 100;
   clockStyle = preferences.getUChar("clockStyle", 0);
   if (clockStyle > 2) clockStyle = 0;
+  mediaManager.loadSettings();
   speechMuted = preferences.getBool("muted", false);
   dailyReportEnabled = preferences.getBool("reportEnabled", true);
   dailyReportHour = preferences.getUChar("reportHour", 21);
@@ -712,6 +943,8 @@ void recordPayment(uint64_t amount, long updateId) {
   currentPayment = amount;
   paymentStartedAt = millis();
   drawPayment();
+  playPaymentMedia();
+  drawPayment();
   speakRupiah(amount);
 }
 
@@ -836,21 +1069,7 @@ void handleTelegramMessage(const int index) {
   }
 }
 
-String htmlEscape(const String& input) {
-  String escaped;
-  escaped.reserve(input.length() + 8);
-  for (size_t i = 0; i < input.length(); ++i) {
-    switch (input[i]) {
-      case '&': escaped += F("&amp;"); break;
-      case '<': escaped += F("&lt;"); break;
-      case '>': escaped += F("&gt;"); break;
-      case '"': escaped += F("&quot;"); break;
-      case '\'': escaped += F("&#39;"); break;
-      default: escaped += input[i]; break;
-    }
-  }
-  return escaped;
-}
+void handlePortalActivity() { lastPortalActivityAt = millis(); }
 
 void handlePortalConfig() {
   lastPortalActivityAt = millis();
@@ -1060,20 +1279,10 @@ void startConfigPortal() {
   }
 
   dnsServer.start(DNS_PORT, "*", PORTAL_IP);
-  webServer.on("/", HTTP_GET, []() {
-    lastPortalActivityAt = millis();
-    webServer.send_P(200, "text/html; charset=utf-8", CONFIG_PAGE);
-  });
-  webServer.on("/config", HTTP_GET, handlePortalConfig);
-  webServer.on("/scan", HTTP_GET, handleWifiScan);
-  webServer.on("/save", HTTP_POST, handlePortalSave);
-  webServer.on("/test-telegram", HTTP_POST, handlePortalTestTelegram);
-  webServer.on("/test-voice", HTTP_POST, handlePortalTestVoice);
-  webServer.onNotFound([]() {
-    lastPortalActivityAt = millis();
-    webServer.sendHeader("Location", "http://192.168.4.1/", true);
-    webServer.send(302, "text/plain", "");
-  });
+  const WebUiHandlers handlers = {
+      handlePortalActivity, handlePortalConfig, handleWifiScan,
+      handlePortalSave, handlePortalTestTelegram, handlePortalTestVoice};
+  registerWebUiRoutes(webServer, mediaManager, handlers);
   webServer.begin();
   drawSetupScreen();
 }
@@ -1252,6 +1461,13 @@ void setup() {
   telegramClient.setTimeout(3000);
   bot.longPoll = 0;
 
+  littleFsReady = LittleFS.begin(false, "/littlefs", 10, "spiffs");
+  if (!littleFsReady) {
+    Serial.println("LittleFS mount failed; custom media is disabled");
+  } else {
+    paymentGif.begin(GIF_PALETTE_RGB565_BE);
+  }
+  mediaManager.begin(littleFsReady);
   loadSettingsAndHistory();
   ledcWrite(BACKLIGHT_CHANNEL, displayBrightness * 255U / 100U);
   startWiFi();

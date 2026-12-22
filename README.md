@@ -14,7 +14,7 @@ ESP32's local Preferences storage and survive restart or firmware updates.
 - **First boot:** CYD starts its setup Wi-Fi. Scan the Wi-Fi QR code shown on
   the screen, then open `http://192.168.4.1` in a browser.
 - Connect a phone to that network. If Android says it has no internet, choose
-  to stay connected. Open `http://192.168.4.1` in a browser.
+  to stay connected.
 - Tap **Pindai Wi-Fi**, choose the internet network, enter its password and
   configure the Telegram bot token and chat ID. Press **Simpan dan sambungkan**.
   CYD restarts and joins the selected Wi-Fi.
@@ -25,6 +25,19 @@ ESP32's local Preferences storage and survive restart or firmware updates.
   Telegram test message, test the speaker, adjust speech volume/mute and screen
   brightness, choose one of three clock layouts and an animation style, and
   set a daily report hour.
+- The **Media pembayaran** section can store up to four payment GIFs and four
+  separate short WAV sounds. Choose and preview the active animation and sound
+  independently, then delete files you no longer need. The selected GIF and
+  sound play together; the built-in spoken “Pembayaran diterima” and transaction
+  amount are announced afterwards. Choosing the built-in option restores the
+  built-in animation or disables the custom sound.
+- Media is stored in internal flash. GIF files must be at most 320×84 pixels
+  and 320 KB. WAV files must be uncompressed PCM, mono, 8-bit, 8 kHz, and at
+  most 80 KB. The WebUI shows used and remaining media storage. Convert audio
+  to that format before uploading.
+- Firmware code is organized by responsibility: `main.cpp` coordinates the
+  device, `WebUI.cpp` serves the setup interface, and `MediaManager.cpp`
+  handles media storage, validation, selection and upload routes.
 - The clock and date remain visible in standby. Payment notifications replace
   that screen temporarily, then return to standby after 15 seconds.
 - The setup WebUI is available only while its setup Wi-Fi is active. Touch the
