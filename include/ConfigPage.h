@@ -101,13 +101,20 @@ Mode senyap untuk semua transaksi</label>
 <input id="displayBrightness" name="displayBrightness" type="range" min="20" max="100" value="100">
 <p class="hint">Minimal 20% agar layar tetap mudah digunakan.</p></section>
 <section class="card"><div class="section-title"><div class="number">05</div><div>
+<h2>Tampilan jam</h2><p class="sub">Pilih gaya layar standby</p></div></div>
+<label for="clockStyle">Gaya jam</label>
+<select id="clockStyle" name="clockStyle">
+<option value="0">Digital modern</option>
+<option value="1">Minimal besar</option>
+<option value="2">Analog + digital</option></select></section>
+<section class="card"><div class="section-title"><div class="number">06</div><div>
 <h2>Laporan harian</h2><p class="sub">Ringkasan otomatis dikirim ke chat Telegram</p></div></div>
 <label class="check"><input type="checkbox" name="reportEnabled" value="1" checked>
 Aktifkan laporan harian</label>
 <label for="reportHour">Kirim pada jam WIB</label>
 <input class="hour" id="reportHour" name="reportHour" type="number" min="0" max="23" value="21">
 <p class="hint">Laporan berisi jumlah transaksi dan total pemasukan hari itu.</p></section>
-<section class="card"><div class="section-title"><div class="number">06</div><div>
+<section class="card"><div class="section-title"><div class="number">07</div><div>
 <h2>Animasi pembayaran</h2><p class="sub">Pilih gerakan saat transaksi diterima</p></div></div>
 <label for="animationStyle">Gaya animasi di layar</label>
 <select id="animationStyle" name="animationStyle">
@@ -133,6 +140,7 @@ async function loadStatus(){try{
  document.getElementById('volumeValue').textContent=c.speechVolume;
  document.getElementById('displayBrightness').value=c.displayBrightness;
  document.getElementById('brightnessValue').textContent=c.displayBrightness;
+ document.getElementById('clockStyle').value=c.clockStyle;
  document.querySelector('[name=speechMuted]').checked=c.speechMuted;
  document.querySelector('[name=reportEnabled]').checked=c.reportEnabled;
  document.getElementById('reportHour').value=c.reportHour;

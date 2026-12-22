@@ -11,8 +11,8 @@ five-item history. Daily totals and settings survive reboot.
 No credentials are compiled into the firmware. Settings are saved in the
 ESP32's local Preferences storage and survive restart or firmware updates.
 
-- **First boot:** CYD starts its own protected setup Wi-Fi. Its network name
-  and unique password appear on the CYD screen.
+- **First boot:** CYD starts its setup Wi-Fi. Scan the Wi-Fi QR code shown on
+  the screen, then open `http://192.168.4.1` in a browser.
 - Connect a phone to that network. If Android says it has no internet, choose
   to stay connected. Open `http://192.168.4.1` in a browser.
 - Tap **Pindai Wi-Fi**, choose the internet network, enter its password and
@@ -23,19 +23,19 @@ ESP32's local Preferences storage and survive restart or firmware updates.
   re-flashing is needed. The web page can also update the Telegram token/chat ID.
 - The setup UI also shows Wi-Fi and Telegram polling diagnostics, can send a
   Telegram test message, test the speaker, adjust speech volume/mute and screen
-  brightness, choose an animation style and set a daily report hour.
+  brightness, choose one of three clock layouts and an animation style, and
+  set a daily report hour.
 - The clock and date remain visible in standby. Payment notifications replace
   that screen temporarily, then return to standby after 15 seconds.
 - The setup WebUI is available only while its setup Wi-Fi is active. Touch the
   device screen to turn it off, or leave it idle for 10 minutes for automatic
-  shutdown. The setup page does not use a fixed `12345678` password.
+  shutdown. The setup password is random for each activation and is encoded in
+  the on-screen Wi-Fi QR code.
 
-The setup network uses WPA2 with a password derived from that device's MAC
-address. The local setup page uses HTTP, not HTTPS; only enter credentials
-while connected to your own CYD setup network. The password is shown on the
-physical screen while setup mode is active. WebUI access is intended for
-temporary setup from this private Wi-Fi network; avoid connecting untrusted
-devices to it.
+The setup network uses WPA2 with a fresh random password whenever WebUI is
+activated. Scan the Wi-Fi QR code rather than typing the password. The local
+setup page uses HTTP, not HTTPS; only enter credentials while connected to
+your own CYD setup network.
 
 ## Telegram flow
 

@@ -7,6 +7,8 @@
 #include <TFT_eSPI.h>
 #include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
+#include <qrcode.h>
+#include <math.h>
 #include <time.h>
 
 #include "TelegramRootCA.h"
@@ -96,6 +98,7 @@ uint64_t currentPayment = 0;
 long lastProcessedUpdateId = 0;
 uint8_t speechVolume = 80;
 uint8_t displayBrightness = 100;
+uint8_t clockStyle = 0;
 uint8_t dailyReportHour = 21;
 uint8_t animationStyle = 3;
 Screen screen = Screen::Standby;
@@ -185,8 +188,12 @@ void drawClock() {
   tm localTime{};
   if (getLocalTime(&localTime, 5)) {
     char timeText[10];
+    char shortTimeText[6];
+    char secondsText[3];
     char dateText[40];
     strftime(timeText, sizeof(timeText), "%H:%M:%S", &localTime);
+    strftime(shortTimeText, sizeof(shortTimeText), "%H:%M", &localTime);
+    strftime(secondsText, sizeof(secondsText), "%S", &localTime);
     static const char* weekdays[] = {
         "Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"};
     static const char* months[] = {"Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
@@ -194,14 +201,80 @@ void drawClock() {
     snprintf(dateText, sizeof(dateText), "%s, %02d %s %04d",
              weekdays[localTime.tm_wday], localTime.tm_mday,
              months[localTime.tm_mon], localTime.tm_year + 1900);
-    tft.setTextColor(UI_ACCENT, UI_PANEL);
-    tft.setTextSize(4);
-    tft.setCursor(64, 57);
-    tft.print(timeText);
-    tft.setTextColor(TFT_LIGHTGREY, UI_PANEL);
-    tft.setTextSize(1);
-    tft.setCursor(97, 111);
-    tft.print(dateText);
+
+    if (clockStyle == 1) {
+      tft.setTextColor(UI_ACCENT, UI_PANEL);
+      tft.setTextSize(5);
+      tft.setCursor(79, 53);
+      tft.print(shortTimeText);
+      tft.setTextColor(TFT_WHITE, UI_PANEL);
+      tft.setTextSize(2);
+      tft.setCursor(250, 79);
+      tft.print(secondsText);
+      tft.setTextColor(TFT_LIGHTGREY, UI_PANEL);
+      tft.setTextSize(1);
+      tft.setCursor(97, 111);
+      tft.print(dateText);
+    } else if (clockStyle == 2) {
+      constexpr float CLOCK_PI = 3.14159265f;
+      constexpr float DEGREES_TO_RADIANS = CLOCK_PI / 180.0f;
+      constexpr int CENTER_X = 62;
+      constexpr int CENTER_Y = 88;
+      constexpr int RADIUS = 31;
+      tft.drawCircle(CENTER_X, CENTER_Y, RADIUS, UI_ACCENT);
+      for (uint8_t mark = 0; mark < 12; ++mark) {
+        const float angle =
+            (mark * 30.0f - 90.0f) * DEGREES_TO_RADIANS;
+        const int innerRadius = mark % 3 == 0 ? RADIUS - 7 : RADIUS - 4;
+        tft.drawLine(
+            CENTER_X + static_cast<int>(cosf(angle) * innerRadius),
+            CENTER_Y + static_cast<int>(sinf(angle) * innerRadius),
+            CENTER_X + static_cast<int>(cosf(angle) * (RADIUS - 2)),
+            CENTER_Y + static_cast<int>(sinf(angle) * (RADIUS - 2)),
+            TFT_LIGHTGREY);
+      }
+      const float secondAngle =
+          (localTime.tm_sec * 6.0f - 90.0f) * DEGREES_TO_RADIANS;
+      const float minuteAngle =
+          ((localTime.tm_min + localTime.tm_sec / 60.0f) * 6.0f - 90.0f) *
+          DEGREES_TO_RADIANS;
+      const float hourAngle =
+          ((localTime.tm_hour % 12 + localTime.tm_min / 60.0f) * 30.0f -
+           90.0f) *
+          DEGREES_TO_RADIANS;
+      tft.drawLine(CENTER_X, CENTER_Y,
+                   CENTER_X + static_cast<int>(cosf(hourAngle) * 15),
+                   CENTER_Y + static_cast<int>(sinf(hourAngle) * 15), TFT_WHITE);
+      tft.drawLine(CENTER_X, CENTER_Y,
+                   CENTER_X + static_cast<int>(cosf(minuteAngle) * 23),
+                   CENTER_Y + static_cast<int>(sinf(minuteAngle) * 23), UI_ACCENT);
+      tft.drawLine(CENTER_X, CENTER_Y,
+                   CENTER_X + static_cast<int>(cosf(secondAngle) * 25),
+                   CENTER_Y + static_cast<int>(sinf(secondAngle) * 25), TFT_RED);
+      tft.fillCircle(CENTER_X, CENTER_Y, 3, TFT_YELLOW);
+
+      tft.setTextColor(UI_ACCENT, UI_PANEL);
+      tft.setTextSize(3);
+      tft.setCursor(119, 62);
+      tft.print(shortTimeText);
+      tft.setTextColor(TFT_LIGHTGREY, UI_PANEL);
+      tft.setTextSize(1);
+      tft.setCursor(120, 104);
+      tft.print(secondsText);
+      tft.setCursor(150, 104);
+      tft.print("DETIK");
+      tft.setCursor(120, 119);
+      tft.print(dateText);
+    } else {
+      tft.setTextColor(UI_ACCENT, UI_PANEL);
+      tft.setTextSize(4);
+      tft.setCursor(64, 57);
+      tft.print(timeText);
+      tft.setTextColor(TFT_LIGHTGREY, UI_PANEL);
+      tft.setTextSize(1);
+      tft.setCursor(97, 111);
+      tft.print(dateText);
+    }
   } else {
     tft.setTextColor(TFT_YELLOW, UI_PANEL);
     tft.setTextSize(2);
@@ -347,27 +420,80 @@ void drawHistory() {
   tft.print("Sentuh untuk kembali");
 }
 
+void drawSetupQrCode() {
+  constexpr uint8_t QR_VERSION = 4;
+  constexpr uint16_t QR_MODULES = QR_VERSION * 4 + 17;
+  constexpr uint16_t QR_BUFFER_SIZE =
+      (QR_MODULES * QR_MODULES + 7) / 8;
+  constexpr uint8_t MODULE_SCALE = 3;
+  constexpr uint8_t QUIET_ZONE = 4;
+  constexpr int QR_X = 8;
+  constexpr int QR_Y = 52;
+
+  const String wifiPayload =
+      "WIFI:T:WPA;S:" + setupSsid + ";P:" + setupPassword + ";;";
+  QRCode qrCode{};
+  uint8_t qrData[QR_BUFFER_SIZE];
+  if (qrcode_initText(&qrCode, qrData, QR_VERSION, ECC_LOW,
+                      wifiPayload.c_str()) != 0) {
+    Serial.println("Failed to generate setup Wi-Fi QR code");
+    tft.setTextColor(TFT_RED, UI_BACKGROUND);
+    tft.setTextSize(1);
+    tft.setCursor(QR_X, QR_Y);
+    tft.print("QR Wi-Fi gagal dibuat");
+    return;
+  }
+
+  const int qrSize = (qrCode.size + QUIET_ZONE * 2) * MODULE_SCALE;
+  tft.fillRect(QR_X, QR_Y, qrSize, qrSize, TFT_WHITE);
+  for (uint8_t y = 0; y < qrCode.size; ++y) {
+    for (uint8_t x = 0; x < qrCode.size; ++x) {
+      if (qrcode_getModule(&qrCode, x, y)) {
+        tft.fillRect(QR_X + (x + QUIET_ZONE) * MODULE_SCALE,
+                     QR_Y + (y + QUIET_ZONE) * MODULE_SCALE,
+                     MODULE_SCALE, MODULE_SCALE, TFT_BLACK);
+      }
+    }
+  }
+}
+
+String makeSetupPassword() {
+  constexpr char PASSWORD_CHARACTERS[] =
+      "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  String password;
+  password.reserve(12);
+  for (uint8_t i = 0; i < 12; ++i) {
+    password += PASSWORD_CHARACTERS[
+        esp_random() % (sizeof(PASSWORD_CHARACTERS) - 1)];
+  }
+  return password;
+}
+
 void drawSetupScreen() {
   screen = Screen::Setup;
   setLed(false, false, true);
   tft.fillScreen(UI_BACKGROUND);
-  drawHeader("PENGATURAN JARAK DEKAT");
+  drawHeader("WEBUI AKTIF");
+  drawSetupQrCode();
   tft.setTextColor(TFT_WHITE, UI_BACKGROUND);
-  tft.setTextSize(2);
-  tft.setCursor(18, 45);
-  tft.print("Sambungkan ponsel ke:");
+  tft.setTextSize(1);
+  tft.setCursor(143, 57);
+  tft.print("1. Pindai QR untuk Wi-Fi");
+  tft.setCursor(143, 79);
+  tft.print("2. Buka browser:");
   tft.setTextColor(UI_ACCENT, UI_BACKGROUND);
-  tft.setCursor(18, 73);
-  tft.print(setupSsid);
+  tft.setCursor(143, 95);
+  tft.print("http://192.168.4.1");
+  tft.setTextColor(TFT_LIGHTGREY, UI_BACKGROUND);
+  tft.setCursor(143, 121);
+  tft.print("Jaringan:");
   tft.setTextColor(TFT_WHITE, UI_BACKGROUND);
-  tft.setCursor(18, 105);
-  tft.print("Kata sandi:");
-  tft.setTextColor(TFT_YELLOW, UI_BACKGROUND);
-  tft.setCursor(18, 133);
+  tft.setCursor(143, 137);
+  tft.print(setupSsid);
+  tft.setTextColor(TFT_LIGHTGREY, UI_BACKGROUND);
+  tft.setCursor(143, 157);
+  tft.print("Sandi: ");
   tft.print(setupPassword);
-  tft.setTextColor(TFT_GREEN, UI_BACKGROUND);
-  tft.setCursor(18, 166);
-  tft.print("Buka: http://192.168.4.1");
   tft.setTextColor(TFT_LIGHTGREY, UI_BACKGROUND);
   tft.setTextSize(1);
   tft.setCursor(18, 220);
@@ -400,6 +526,8 @@ void loadSettingsAndHistory() {
   displayBrightness = preferences.getUChar("brightness", 100);
   if (displayBrightness < 20) displayBrightness = 20;
   if (displayBrightness > 100) displayBrightness = 100;
+  clockStyle = preferences.getUChar("clockStyle", 0);
+  if (clockStyle > 2) clockStyle = 0;
   speechMuted = preferences.getBool("muted", false);
   dailyReportEnabled = preferences.getBool("reportEnabled", true);
   dailyReportHour = preferences.getUChar("reportHour", 21);
@@ -727,6 +855,7 @@ void handlePortalConfig() {
       "\",\"lastTelegramCheck\":" + String(lastTelegramCheckEpoch) +
       ",\"speechVolume\":" + String(speechVolume) +
       ",\"displayBrightness\":" + String(displayBrightness) +
+      ",\"clockStyle\":" + String(clockStyle) +
       ",\"speechMuted\":" + (speechMuted ? "true" : "false") +
       ",\"reportEnabled\":" + (dailyReportEnabled ? "true" : "false") +
       ",\"reportHour\":" + String(dailyReportHour) +
@@ -830,12 +959,14 @@ void handlePortalSave() {
   String newChatId = webServer.arg("chatId");
   const int newVolume = webServer.arg("speechVolume").toInt();
   const int newBrightness = webServer.arg("displayBrightness").toInt();
+  const int newClockStyle = webServer.arg("clockStyle").toInt();
   const int newReportHour = webServer.arg("reportHour").toInt();
   const int newAnimationStyle = webServer.arg("animationStyle").toInt();
   newToken.trim();
   newChatId.trim();
   if (newVolume < 0 || newVolume > 100 ||
       newBrightness < 20 || newBrightness > 100 ||
+      newClockStyle < 0 || newClockStyle > 2 ||
       newReportHour < 0 || newReportHour > 23 ||
       newAnimationStyle < 0 || newAnimationStyle > 3) {
     webServer.send(400, "text/plain; charset=utf-8",
@@ -872,6 +1003,7 @@ void handlePortalSave() {
   preferences.putString("chatId", newChatId);
   preferences.putUChar("volume", static_cast<uint8_t>(newVolume));
   preferences.putUChar("brightness", static_cast<uint8_t>(newBrightness));
+  preferences.putUChar("clockStyle", static_cast<uint8_t>(newClockStyle));
   preferences.putBool("muted", webServer.hasArg("speechMuted"));
   preferences.putBool("reportEnabled", webServer.hasArg("reportEnabled"));
   preferences.putUChar("reportHour", static_cast<uint8_t>(newReportHour));
@@ -907,8 +1039,7 @@ void startConfigPortal() {
   String suffix = mac.substring(mac.length() - 6);
   suffix.toUpperCase();
   setupSsid = "CYD-QRIS-" + suffix;
-  setupPassword = "Q-" + mac.substring(mac.length() - 10);
-  setupPassword.toUpperCase();
+  setupPassword = makeSetupPassword();
   if (!WiFi.softAP(setupSsid.c_str(), setupPassword.c_str())) {
     tft.fillScreen(TFT_BLACK);
     tft.setTextColor(TFT_RED, TFT_BLACK);
