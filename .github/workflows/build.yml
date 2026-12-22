@@ -1,0 +1,48 @@
+name: Build CYD firmware
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install platformio esptool==4.8.1
+      - name: Build firmware
+        run: pio run -e cyd
+      - name: Merge factory image
+        run: |
+          set -euo pipefail
+          BUILD_DIR=".pio/build/cyd"
+          BOOT_APP0="$(find "$HOME/.platformio" -name boot_app0.bin -print -quit)"
+          test -n "$BOOT_APP0"
+          mkdir -p artifacts
+          python -m esptool --chip esp32 merge_bin \
+            --flash_mode dio --flash_freq 40m --flash_size 4MB \
+            -o artifacts/cyd-qris-merged.bin \
+            0x1000 "$BUILD_DIR/bootloader.bin" \
+            0x8000 "$BUILD_DIR/partitions.bin" \
+            0xe000 "$BOOT_APP0" \
+            0x10000 "$BUILD_DIR/firmware.bin"
+          cp "$BUILD_DIR/firmware.bin" artifacts/
+          cp "$BUILD_DIR/bootloader.bin" artifacts/
+          cp "$BUILD_DIR/partitions.bin" artifacts/
+          printf 'Built from commit %s\n' "$GITHUB_SHA" > artifacts/build-info.txt
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyd-qris-firmware
+          path: artifacts/
+          if-no-files-found: error

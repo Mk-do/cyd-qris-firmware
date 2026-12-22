@@ -1,0 +1,182 @@
+#pragma once
+
+#include <Arduino.h>
+
+static const char CONFIG_PAGE[] PROGMEM = R"HTML(
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#08111f"><title>CYD QRIS · Setup</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:24px 16px 40px;
+font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#e5edf9;
+background:radial-gradient(ellipse at 15% 0%,#123b54 0,transparent 42%),
+linear-gradient(145deg,#08111f,#101b2c 60%,#111827)}
+main{max-width:620px;margin:0 auto}.top{display:flex;align-items:center;gap:12px;margin:4px 2px 28px}
+.logo{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;
+font-weight:900;font-size:21px;color:#05202a;background:linear-gradient(135deg,#5eead4,#38bdf8);
+box-shadow:0 8px 26px #22d3ee33}.brand{font-weight:750;letter-spacing:.02em}
+.brand small{display:block;color:#8da4bf;font-size:11px;font-weight:600;letter-spacing:.15em}
+.pill{margin-left:auto;border:1px solid #25645e;background:#12332f;color:#86efac;
+border-radius:999px;padding:6px 10px;font-size:11px;font-weight:700;letter-spacing:.07em}
+h1{font-size:clamp(28px,7vw,39px);line-height:1.12;letter-spacing:-.04em;margin:0 0 10px}
+h1 span{color:#5eead4}.intro{color:#9db0c8;margin:0 0 20px;max-width:520px}
+.status{border:1px solid #26384e;background:#111e30;border-radius:12px;padding:12px 14px;
+color:#b8c8db;font-size:13px;margin:18px 0}.status:before{content:"";display:inline-block;
+width:8px;height:8px;border-radius:50%;background:#38bdf8;margin-right:9px}
+.error{color:#fda4af}.error:before{background:#fb7185}
+form{display:grid;gap:14px}.card{background:#111d2d;border:1px solid #27384e;
+border-radius:18px;padding:18px;box-shadow:0 18px 45px #02061733}
+.section-title{display:flex;align-items:center;gap:11px;margin:0 0 14px}
+.number{display:grid;place-items:center;width:30px;height:30px;border-radius:10px;
+background:#123d4a;color:#5eead4;font-weight:800;font-size:12px}
+h2{font-size:16px;margin:0}.sub{color:#8095af;font-size:12px;margin:2px 0 0}
+label{display:block;font-size:13px;font-weight:650;color:#d7e2f0;margin:13px 0 6px}
+input,select{width:100%;border:1px solid #34475f;background:#0b1523;color:#f1f5f9;
+border-radius:10px;padding:12px 13px;font:inherit;outline:none}
+input:focus,select:focus{border-color:#2dd4bf;box-shadow:0 0 0 3px #2dd4bf20}
+input::placeholder{color:#71839a}.scan-row{display:grid;grid-template-columns:1fr auto;gap:8px}
+button{border:0;border-radius:10px;padding:11px 14px;font:inherit;font-weight:750;cursor:pointer}
+.scan{color:#a5f3fc;background:#143447;border:1px solid #24546a;white-space:nowrap}
+.scan:disabled{opacity:.55}.field-row{display:flex;gap:8px}.field-row input{min-width:0}
+.reveal{color:#b9c9dc;background:#1b2a3e;border:1px solid #34475f;padding:0 12px}
+.check{display:flex;align-items:flex-start;gap:9px;color:#aabbd0;font-size:12px;font-weight:450}
+.check input{width:16px;height:16px;margin:2px 0 0;accent-color:#2dd4bf}
+.hint{color:#8398b2;font-size:12px;margin:6px 0 0}
+.submit{width:100%;padding:14px;color:#06232b;background:linear-gradient(100deg,#5eead4,#38bdf8);
+box-shadow:0 10px 24px #22d3ee28}.submit:active{transform:translateY(1px)}
+.range-row{display:flex;align-items:center;justify-content:space-between;color:#d7e2f0;font-size:13px}
+input[type=range]{padding:0;accent-color:#2dd4bf}.hour{max-width:110px}
+.test{width:100%;margin-top:10px}
+.foot{color:#71839a;font-size:11px;text-align:center;margin:15px 4px 0}
+@media(max-width:420px){body{padding:18px 12px 28px}.card{padding:15px}.scan-row{grid-template-columns:1fr}
+.scan{width:100%}.pill{font-size:10px;padding:5px 8px}}
+</style></head><body><main>
+<header class="top"><div class="logo">Q</div><div class="brand">CYD QRIS<small>SMART PAYMENT DISPLAY</small></div>
+<div class="pill">● SETUP MODE</div></header>
+<h1>Siapkan koneksi<br><span>pembayaran Anda.</span></h1>
+<p class="intro">Pilih Wi-Fi internet dan hubungkan bot Telegram. Pengaturan tersimpan di CYD,
+jadi tidak perlu mengedit atau membangun ulang firmware.</p>
+<div id="status" class="status">Memeriksa konfigurasi perangkat...</div>
+<form method="post" action="/save">
+<section class="card"><div class="section-title"><div class="number">01</div><div>
+<h2>Jaringan internet</h2><p class="sub">Gunakan jaringan Wi-Fi 2,4 GHz</p></div></div>
+<label for="networkList">Pilih jaringan terdeteksi</label>
+<div class="scan-row"><select id="networkList"><option value="">Pindai jaringan Wi-Fi</option></select>
+<button type="button" class="scan" id="scan">Pindai ulang</button></div>
+<label for="ssid">Nama Wi-Fi</label>
+<input id="ssid" name="ssid" type="text" required maxlength="32" autocomplete="off"
+placeholder="Pilih jaringan di atas atau isi manual">
+<label for="wifiPassword">Kata sandi Wi-Fi</label>
+<div class="field-row"><input id="wifiPassword" name="wifiPassword" type="password"
+autocomplete="new-password" placeholder="Kosongkan untuk memakai sandi tersimpan">
+<button type="button" class="reveal" data-target="wifiPassword" aria-label="Tampilkan sandi">Lihat</button></div>
+<label class="check"><input type="checkbox" name="openNetwork" value="1">
+Jaringan ini tidak memakai kata sandi</label></section>
+<section class="card"><div class="section-title"><div class="number">02</div><div>
+<h2>Telegram Bot API</h2><p class="sub">Untuk notifikasi transaksi QRIS</p></div></div>
+<label for="botToken">Bot token</label>
+<div class="field-row"><input id="botToken" name="botToken" type="password"
+autocomplete="new-password" placeholder="Dapatkan dari @BotFather">
+<button type="button" class="reveal" data-target="botToken">Lihat</button></div>
+<label for="chatId">Chat ID yang diizinkan</label>
+<div class="field-row"><input id="chatId" name="chatId" type="password"
+autocomplete="new-password" placeholder="ID numerik akun Telegram Anda">
+<button type="button" class="reveal" data-target="chatId">Lihat</button></div>
+<p class="hint">Biarkan kosong untuk mempertahankan konfigurasi yang tersimpan.</p>
+<label class="check"><input type="checkbox" name="clearTelegram" value="1">
+Hapus konfigurasi Telegram dari perangkat</label></section>
+<button type="button" class="scan test" id="testTelegram">Uji koneksi Telegram</button>
+<section class="card"><div class="section-title"><div class="number">03</div><div>
+<h2>Suara notifikasi</h2><p class="sub">Ucapan nominal offline melalui GPIO 26</p></div></div>
+<div class="range-row"><label for="speechVolume">Volume ucapan</label>
+<strong><span id="volumeValue">80</span>%</strong></div>
+<input id="speechVolume" name="speechVolume" type="range" min="0" max="100" value="80">
+<label class="check"><input type="checkbox" name="speechMuted" value="1">
+Mode senyap untuk semua transaksi</label>
+<button type="button" class="scan test" id="testVoice">Coba suara</button></section>
+<section class="card"><div class="section-title"><div class="number">04</div><div>
+<h2>Kecerahan layar</h2><p class="sub">Atur agar nyaman di tempat terang atau gelap</p></div></div>
+<div class="range-row"><label for="displayBrightness">Kecerahan</label>
+<strong><span id="brightnessValue">100</span>%</strong></div>
+<input id="displayBrightness" name="displayBrightness" type="range" min="20" max="100" value="100">
+<p class="hint">Minimal 20% agar layar tetap mudah digunakan.</p></section>
+<section class="card"><div class="section-title"><div class="number">05</div><div>
+<h2>Laporan harian</h2><p class="sub">Ringkasan otomatis dikirim ke chat Telegram</p></div></div>
+<label class="check"><input type="checkbox" name="reportEnabled" value="1" checked>
+Aktifkan laporan harian</label>
+<label for="reportHour">Kirim pada jam WIB</label>
+<input class="hour" id="reportHour" name="reportHour" type="number" min="0" max="23" value="21">
+<p class="hint">Laporan berisi jumlah transaksi dan total pemasukan hari itu.</p></section>
+<section class="card"><div class="section-title"><div class="number">06</div><div>
+<h2>Animasi pembayaran</h2><p class="sub">Pilih gerakan saat transaksi diterima</p></div></div>
+<label for="animationStyle">Gaya animasi di layar</label>
+<select id="animationStyle" name="animationStyle">
+<option value="3">Maskot koin + konfeti (lucu)</option>
+<option value="1">Maskot koin melompat</option>
+<option value="2">Konfeti bergerak</option>
+<option value="0">Tanpa animasi</option></select></section>
+<button type="submit" class="submit" id="submit">Simpan pengaturan <span>→</span></button>
+</form>
+<p class="foot">Pengaturan dikirim melalui jaringan setup pribadi CYD. Setelah disimpan, perangkat akan restart.</p>
+</main><script>
+const ssidInput=document.getElementById('ssid');
+const list=document.getElementById('networkList');
+const statusLine=document.getElementById('status');
+const scanButton=document.getElementById('scan');
+async function loadStatus(){try{
+ const c=await (await fetch('/config')).json();
+ const connection=c.wifiConnected?'online · '+c.rssi+' dBm · '+c.ip:'offline';
+ const check=c.lastTelegramCheck?new Date(c.lastTelegramCheck*1000).toLocaleString('id-ID'):'belum ada pemeriksaan';
+ statusLine.textContent='Wi-Fi '+connection+'  ·  Telegram '+(c.telegramConfigured?'siap':'belum diatur')+
+  '  ·  cek bot: '+check;
+ document.getElementById('speechVolume').value=c.speechVolume;
+ document.getElementById('volumeValue').textContent=c.speechVolume;
+ document.getElementById('displayBrightness').value=c.displayBrightness;
+ document.getElementById('brightnessValue').textContent=c.displayBrightness;
+ document.querySelector('[name=speechMuted]').checked=c.speechMuted;
+ document.querySelector('[name=reportEnabled]').checked=c.reportEnabled;
+ document.getElementById('reportHour').value=c.reportHour;
+ document.getElementById('animationStyle').value=c.animationStyle;
+}catch(e){statusLine.textContent='Status perangkat tidak dapat dibaca';statusLine.classList.add('error')}}
+async function scanWifi(){scanButton.disabled=true;scanButton.textContent='Memindai...';
+ try{const nets=await (await fetch('/scan')).json();list.replaceChildren();
+  if(!nets.length){list.add(new Option('Tidak ada jaringan terdeteksi',''));return}
+  for(const n of nets){const label=n.ssid+'  ·  '+n.rssi+' dBm'+(n.secure?'  ·  sandi':'  ·  terbuka');
+   list.add(new Option(label,n.ssid))}
+  const c=await (await fetch('/config')).json();
+  if(c.ssid){ssidInput.value=c.ssid;list.value=c.ssid}
+  statusLine.textContent=nets.length+' jaringan ditemukan. Pilih jaringan yang akan digunakan.';
+ }catch(e){statusLine.textContent='Pemindaian gagal. Coba pindai ulang.';statusLine.classList.add('error')}
+ finally{scanButton.disabled=false;scanButton.textContent='Pindai ulang'}}
+list.addEventListener('change',()=>{if(list.value)ssidInput.value=list.value});
+scanButton.addEventListener('click',scanWifi);
+document.getElementById('speechVolume').addEventListener('input',event=>{
+ document.getElementById('volumeValue').textContent=event.target.value;
+});
+document.getElementById('displayBrightness').addEventListener('input',event=>{
+ document.getElementById('brightnessValue').textContent=event.target.value;
+});
+document.getElementById('testTelegram').addEventListener('click',async()=>{
+ statusLine.textContent='Menguji koneksi Telegram...';
+ try{const response=await fetch('/test-telegram',{method:'POST',body:new URLSearchParams(new FormData(document.querySelector('form')))});
+  statusLine.textContent=await response.text();statusLine.classList.toggle('error',!response.ok);
+ }catch(e){statusLine.textContent='Uji Telegram gagal';statusLine.classList.add('error')}
+});
+document.getElementById('testVoice').addEventListener('click',async()=>{
+ statusLine.textContent='Memutar contoh ucapan...';
+ try{const response=await fetch('/test-voice',{method:'POST'});
+  statusLine.textContent=await response.text();statusLine.classList.toggle('error',!response.ok);
+ }catch(e){statusLine.textContent='Uji suara gagal';statusLine.classList.add('error')}
+});
+document.querySelectorAll('.reveal').forEach(button=>button.addEventListener('click',()=>{
+ const input=document.getElementById(button.dataset.target);
+ input.type=input.type==='password'?'text':'password';
+ button.textContent=input.type==='password'?'Lihat':'Tutup';
+}));
+document.querySelector('form').addEventListener('submit',()=>{
+ const button=document.getElementById('submit');button.disabled=true;
+ button.textContent='Menyimpan dan menyambungkan...';
+});
+loadStatus();scanWifi();
+</script></body></html>
+)HTML";
