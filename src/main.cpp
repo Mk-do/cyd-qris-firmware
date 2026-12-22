@@ -9,6 +9,7 @@
 #include <Preferences.h>
 #include <qrcode.h>
 #include <math.h>
+#include <limits>
 #include <time.h>
 
 #include "TelegramRootCA.h"
@@ -575,7 +576,11 @@ bool parseAmount(const String& text, uint64_t& amount) {
     const char c = text[position++];
     if (c >= '0' && c <= '9') {
       foundDigit = true;
-      parsed = parsed * 10 + static_cast<uint8_t>(c - '0');
+      const uint64_t digit = static_cast<uint8_t>(c - '0');
+      if (parsed > (std::numeric_limits<uint64_t>::max() - digit) / 10) {
+        return false;
+      }
+      parsed = parsed * 10 + digit;
     } else if (foundDigit && (c == '.' || c == ',' || c == ' ')) {
       continue;
     } else if (!foundDigit && (c == ' ' || c == ':' || c == '.' || c == ',')) {
@@ -691,6 +696,11 @@ bool hasPaymentUpdate(long updateId) {
 }
 
 void recordPayment(uint64_t amount, long updateId) {
+  if (dailyTotal > std::numeric_limits<uint64_t>::max() - amount) {
+    Serial.println("Rejected QRIS update: daily total would overflow");
+    return;
+  }
+
   for (int i = 4; i > 0; --i) history[i] = history[i - 1];
   history[0].amount = amount;
   history[0].timestamp = timeIsValid() ? time(nullptr) : 0;
