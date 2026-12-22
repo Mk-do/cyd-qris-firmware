@@ -33,7 +33,8 @@ ESP32's local Preferences storage and survive restart or firmware updates.
   built-in animation or disables the custom sound.
 - Media is stored in internal flash. GIF files must be at most 320×84 pixels
   and 320 KB. WAV files must be uncompressed PCM, mono, 8-bit, 8 kHz, and at
-  most 80 KB. The WebUI shows used and remaining media storage. Convert audio
+  most 80 KB. The WebUI shows used and remaining media storage; the four-slot
+  limits are also subject to the partition's total free space. Convert audio
   to that format before uploading.
 - Firmware code is organized by responsibility: `main.cpp` coordinates the
   device, `WebUI.cpp` serves the setup interface, and `MediaManager.cpp`
@@ -46,9 +47,9 @@ ESP32's local Preferences storage and survive restart or firmware updates.
   the on-screen Wi-Fi QR code.
 
 The setup network uses WPA2 with a fresh random password whenever WebUI is
-activated. Scan the Wi-Fi QR code rather than typing the password. The local
-setup page uses HTTP, not HTTPS; only enter credentials while connected to
-your own CYD setup network.
+activated. Scan the Wi-Fi QR code or read the password printed beside it. The
+local setup page uses HTTP, not HTTPS; only enter credentials while connected
+to your own CYD setup network.
 
 ## Telegram flow
 

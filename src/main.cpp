@@ -726,8 +726,11 @@ void drawSetupScreen() {
   tft.setCursor(143, 137);
   tft.print(setupSsid);
   tft.setTextColor(TFT_LIGHTGREY, UI_BACKGROUND);
-  tft.setCursor(143, 157);
-  tft.print("Sandi: ");
+  tft.setCursor(143, 155);
+  tft.print("Sandi Wi-Fi:");
+  tft.setTextColor(UI_ACCENT, UI_BACKGROUND);
+  tft.setTextSize(2);
+  tft.setCursor(143, 171);
   tft.print(setupPassword);
   tft.setTextColor(TFT_LIGHTGREY, UI_BACKGROUND);
   tft.setTextSize(1);
